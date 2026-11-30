@@ -356,7 +356,7 @@ const $ = id => document.getElementById(id);
 
 // ---------- valori standard del business plan (gli stessi di immo/bp.py nell'App Immobiltrade)
 const STANDARD = {
-  lavori_mq: 1500, ricarico_edil: 15, architetto_pct: 8, due_diligence: 5000, rendering: 5000, assicurazioni: 20000,
+  lavori_mq: 1500, ricarico_edil: 15, architetto_pct: 10, due_diligence: 5000, rendering: 5000, assicurazioni: 20000,
   allacci: 5000, prov_acq_pct: 2, prov_ven_pct: 2, mesi: 24,
   costo_caparre: 0, costo_mutuo: 5, costo_crowd: 12, costo_privati: 10, margine_pct: 15,
 };
@@ -817,7 +817,7 @@ function vociConto(r) {  // [voce, euro, spiegazione]: le stesse nel riquadro de
     ["Acquisto", r.acquisto],
     ["Notaio e imposte", r.notaio, "(acquisto + due diligence) × 9% + 3.000 €"],
     ["Ristrutturazione", r.ristrutturazione, `${v.superfici.length ? spiegaSup(v.superfici, "lavori_mq") : fmt(lavoriMq(r.v)) + " €/mq"} + ricarico Edilenergetica ${STANDARD.ricarico_edil}%`],
-    ["Architetto e imprevisti", r.architetto + r.imprevisti, `${STANDARD.architetto_pct}% + 5% dei lavori delle ditte`],
+    ["Professionisti e imprevisti", r.architetto + r.imprevisti, `${STANDARD.architetto_pct}% + 5% dei lavori delle ditte`],
     ["Oneri finanziari", r.oneri_fin, `${ONERI_PCT}% degli altri costi`],
     ["Spese standard", spese, "due diligence, rendering, assicurazioni, allacci"],
     ...(r.cambio_uso ? [["Oneri cambio d'uso", r.cambio_uso]] : []),
@@ -1039,7 +1039,7 @@ async function creaPdf(v) {
     const come = {  // come si calcola ogni voce, con i numeri di questa visita
       "Notaio e imposte": `(acquisto ${euro(r.acquisto)} + due diligence ${euro(r.due_diligence)}) x 9% + 3.000 €`,
       "Ristrutturazione": `${v.superfici.length ? spiegaSup(v.superfici, "lavori_mq") : `${mq} mq x ${fmt(lavoriMq(d))} €/mq`} = ${euro(r.lavori_ditte)} di lavori delle ditte, + ricarico Edilenergetica ${v.ricarico_edil}% (${euro(r.ricarico_edil)})`,
-      "Architetto e imprevisti": `architetto ${v.architetto_pct}% (${euro(r.architetto)}) + imprevisti 5% (${euro(r.imprevisti)}) dei lavori delle ditte ${euro(r.lavori_ditte)}, senza ricarico`,
+      "Professionisti e imprevisti": `professionisti ${v.architetto_pct}% (${euro(r.architetto)}) + imprevisti 5% (${euro(r.imprevisti)}) dei lavori delle ditte ${euro(r.lavori_ditte)}, senza ricarico`,
       "Oneri finanziari": `${ONERI_PCT}% del totale di tutti gli altri costi (${euro(altri)})`,
       "Spese standard": `due diligence ${euro(r.due_diligence)} + rendering ${euro(r.rendering)} + assicurazioni/fidejussioni ${euro(r.assicurazioni)} + allacciamenti ${euro(r.allacci)}`,
       "Oneri cambio d'uso": "oneri al Comune scritti nella visita",
