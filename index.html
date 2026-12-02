@@ -360,7 +360,7 @@ const STANDARD = {
   allacci: 5000, prov_acq_pct: 2, prov_ven_pct: 2, mesi: 24,
   costo_caparre: 0, costo_mutuo: 5, costo_crowd: 12, costo_privati: 10, margine_pct: 15,
 };
-const ONERI_PCT = 10;           // oneri finanziari = 10% del totale degli altri costi (Eric 26/10); il BP vero si corregge dopo
+const ONERI_PCT = 10;           // costo finanziamento = 10% ALL'ANNO degli altri costi per la durata (Eric 02/12; prima 10% fisso)
 const MUTUO_PCT = 50;           // la banca di solito dà il 50% di (acquisto + lavori)
 const ROI_VERDE = 27.5, ROI_GIALLO = 20;  // semaforo (Eric 04/11: verde da metà scala della lancetta, 27,5%)
 const ROI_OBIETTIVO = 30;       // per il "prezzo massimo"
@@ -406,8 +406,11 @@ function calcola(v, rx = 1, lx = 1) {
   const vuote = CFG.fonti.map(f => f[0]).filter(k => v[k] === null);
   const pieni = CFG.fonti.reduce((s, f) => s + Number(v[f[0]] || 0), 0);
   let oneriPieni = CFG.fonti.reduce((s, f) => s + Number(v[f[0]] || 0) * costo[f[0]], 0) + aggPrivati + aggCrowd;
-  const manuali = v.oneri_manuali !== null && v.oneri_manuali !== undefined;
-  if (manuali) { for (const k in costo) costo[k] = 0; oneriPieni = Number(v.oneri_manuali) || 0; }
+  // costo finanziamento a mano, oppure (Eric 02/12) % annua × anni sugli altri costi: stesso conto di bp.py
+  const aMano = v.oneri_manuali !== null && v.oneri_manuali !== undefined && v.oneri_manuali !== "";
+  const kFin = v.costo_fin_pct === null || v.costo_fin_pct === undefined || v.costo_fin_pct === "" ? null : Number(v.costo_fin_pct) / 100 * g("mesi") / 12;
+  const manuali = aMano || kFin !== null;
+  if (manuali) { for (const k in costo) costo[k] = 0; oneriPieni = aMano ? Number(v.oneri_manuali) || 0 : base * kFin; }
   r.fonti = {}; for (const [k] of CFG.fonti) r.fonti[k] = Number(v[k] || 0);
   r.auto = null;
   if (vuote.length === 1) {
@@ -428,19 +431,20 @@ function calcola(v, rx = 1, lx = 1) {
   const obiettivo = r.ricavi - r.margine;
   r.spese_fisse = ["due_diligence", "notaio", "rendering", "assicurazioni", "allacci", "cambio_uso", "prov_acquisto", "prov_vendita"]
     .reduce((s, k) => s + r[k], 0);
-  r.oneri_budget = oneriPieni + (vuote.length === 1 ? Math.max(obiettivo - pieni, 0) * costo[vuote[0]] : 0);
+  const kB = aMano ? null : kFin;
+  r.oneri_budget = kB !== null ? obiettivo * kB / (1 + kB) : oneriPieni + (vuote.length === 1 ? Math.max(obiettivo - pieni, 0) * costo[vuote[0]] : 0);
   const prof = (g("architetto_pct") + 5) / 100;
   const ditte = (obiettivo - r.oneri_budget - r.spese_fisse - r.acquisto) / (1 + mk + prof);
   r.budget_edil = ditte;
   r.prof_budget = ditte * prof;
   r.budget_ristrutturazione = ditte * (1 + mk);
-  r.par = {oneriPieni, pieni, mk, prof, c: vuote.length === 1 ? costo[vuote[0]] : null};
+  r.par = {oneriPieni, pieni, mk, prof, c: vuote.length === 1 ? costo[vuote[0]] : null, kFin: kB};
   return r;
 }
 // Prezzo di acquisto che dà esattamente il totale costi "obiettivo" (copiato da immo/bp_comp/index.html)
 function prezzoDa(r, v, obiettivo) {
   const p = r.par, pct = Number(v.prov_acq_pct || 0) / 100;
-  const oneri = p.oneriPieni + (p.c !== null ? Math.max(obiettivo - p.pieni, 0) * p.c : 0);
+  const oneri = p.kFin !== null ? obiettivo * p.kFin / (1 + p.kFin) : p.oneriPieni + (p.c !== null ? Math.max(obiettivo - p.pieni, 0) * p.c : 0);
   const base = CFG.righe.filter(x => x[0] !== "oneri_fin").reduce((s, x) => s + r[x[0]], 0);
   const resto = base - r.acquisto - r.notaio - r.prov_acquisto;
   return (obiettivo - oneri - resto - r.due_diligence * 0.09 - 3000) / (1.09 + pct);
@@ -468,10 +472,8 @@ function perBp(d) {
     cambio_uso: d.cambio_uso === "si" ? (d.oneri_cambio_uso || 0) : 0,
     caparre: null, caparre_pct: null, mutuo: null, mutuo_pct: MUTUO_PCT, crowd: null, privati: null,
     lavori_tot: null,
-    oneri_manuali: 0, investitori: [], crowd_blocchi: [],
+    oneri_manuali: null, costo_fin_pct: ONERI_PCT, investitori: [], crowd_blocchi: [],
   });
-  // oneri scritti "a mano" come nel BP: così la piattaforma, rifacendo il conto, trova lo stesso numero
-  v.oneri_manuali = Math.round(calcola(v).costi * ONERI_PCT / 100);
   return v;
 }
 function conto(d) {
@@ -480,7 +482,7 @@ function conto(d) {
   const v = perBp(d), r = calcola(v);
   // tetto da rifare: solo un'informazione, il ROI non cambia (Eric 26/10: così è uguale al business plan del progetto)
   // prezzo massimo: costi totali = ricavi / (1 + ROI), di cui gli oneri sono il 10% degli altri costi
-  const altri = r.ricavi / (1 + ROI_OBIETTIVO / 100) / (1 + ONERI_PCT / 100);
+  const altri = r.ricavi / (1 + ROI_OBIETTIVO / 100) / (1 + ONERI_PCT / 100 * v.mesi / 12);
   const resto = r.costi - r.oneri_fin - r.acquisto - r.notaio - r.prov_acquisto;
   r.prezzo_max = (altri - resto - r.due_diligence * 0.09 - 3000) / (1.09 + v.prov_acq_pct / 100);
   r.v = v;
@@ -801,7 +803,7 @@ function aggiorna() {
     Utile lordo = ricavi − totale costi = ${euro(r.ricavi)} − ${euro(r.costi)} = <b>${euro(r.utile)}</b><br>
     ROI = ${euro(r.utile)} ÷ ${euro(r.costi)} = <b>${fmt(r.roi, 1)}%</b><br>
     <small class="nota">Le voci sotto usano i valori standard del business plan (lavori ${fmt(lavoriMq(cor.dati))} €/mq,
-    oneri finanziari ${ONERI_PCT}%…). Il tetto da rifare non cambia il ROI. Semaforo: verde da ${String(ROI_VERDE).replace(".", ",")}%, giallo da ${ROI_GIALLO}%.</small>`;
+    costo finanziamento ${ONERI_PCT}% all'anno per ${STANDARD.mesi} mesi…). Il tetto da rifare non cambia il ROI. Semaforo: verde da ${String(ROI_VERDE).replace(".", ",")}%, giallo da ${ROI_GIALLO}%.</small>`;
   $("e-roi").textContent = "ROI " + fmt(r.roi) + "%";
   $("e-utile").innerHTML = `<span>utile lordo</span><b>${euro(r.utile)}</b>`;
   $("esito-det").innerHTML = vociConto(r).map(([t, n, s]) => `<div class="voce"><span>${t}${s ? `<small>${s}</small>` : ""}</span><span>${euro(n)}</span></div>`).join("") +
@@ -818,7 +820,7 @@ function vociConto(r) {  // [voce, euro, spiegazione]: le stesse nel riquadro de
     ["Notaio e imposte", r.notaio, "(acquisto + due diligence) × 9% + 3.000 €"],
     ["Ristrutturazione", r.ristrutturazione, `${v.superfici.length ? spiegaSup(v.superfici, "lavori_mq") : fmt(lavoriMq(r.v)) + " €/mq"} + ricarico Edilenergetica ${STANDARD.ricarico_edil}%`],
     ["Professionisti e imprevisti", r.architetto + r.imprevisti, `${STANDARD.architetto_pct}% + 5% dei lavori delle ditte`],
-    ["Oneri finanziari", r.oneri_fin, `${ONERI_PCT}% degli altri costi`],
+    ["Costo finanziamento", r.oneri_fin, `${ONERI_PCT}% all'anno degli altri costi × ${STANDARD.mesi} mesi`],
     ["Spese standard", spese, "due diligence, rendering, assicurazioni, allacci"],
     ...(r.cambio_uso ? [["Oneri cambio d'uso", r.cambio_uso]] : []),
     ["Provvigioni agenzie", r.prov_acquisto + r.prov_vendita, `${STANDARD.prov_acq_pct}% acquisto + ${STANDARD.prov_ven_pct}% vendita`],
@@ -1040,7 +1042,7 @@ async function creaPdf(v) {
       "Notaio e imposte": `(acquisto ${euro(r.acquisto)} + due diligence ${euro(r.due_diligence)}) x 9% + 3.000 €`,
       "Ristrutturazione": `${v.superfici.length ? spiegaSup(v.superfici, "lavori_mq") : `${mq} mq x ${fmt(lavoriMq(d))} €/mq`} = ${euro(r.lavori_ditte)} di lavori delle ditte, + ricarico Edilenergetica ${v.ricarico_edil}% (${euro(r.ricarico_edil)})`,
       "Professionisti e imprevisti": `professionisti ${v.architetto_pct}% (${euro(r.architetto)}) + imprevisti 5% (${euro(r.imprevisti)}) dei lavori delle ditte ${euro(r.lavori_ditte)}, senza ricarico`,
-      "Oneri finanziari": `${ONERI_PCT}% del totale di tutti gli altri costi (${euro(altri)})`,
+      "Costo finanziamento": `${ONERI_PCT}% all'anno del totale di tutti gli altri costi (${euro(altri)}) per ${v.mesi} mesi`,
       "Spese standard": `due diligence ${euro(r.due_diligence)} + rendering ${euro(r.rendering)} + assicurazioni/fidejussioni ${euro(r.assicurazioni)} + allacciamenti ${euro(r.allacci)}`,
       "Oneri cambio d'uso": "oneri al Comune scritti nella visita",
       "Provvigioni agenzie": `acquisto ${v.prov_acq_pct}% di ${euro(r.acquisto)} (${euro(r.prov_acquisto)}) + vendita ${v.prov_ven_pct}% dei ricavi ${euro(r.ricavi)} (${euro(r.prov_vendita)})`,
@@ -1053,7 +1055,7 @@ async function creaPdf(v) {
     riga(`Prezzo massimo per un ROI del ${ROI_OBIETTIVO}%`, r.prezzo_max > 0 ? euro(Math.floor(r.prezzo_max / 1000) * 1000) : "non c'è",
       false, `il prezzo di acquisto più alto con cui l'utile è ancora il ${ROI_OBIETTIVO}% dei costi (le altre voci ricalcolate di conseguenza)`);
     spazio(6); doc.setFont("helvetica", "normal").setFontSize(8).setTextColor(...GRIGIO)
-      .text(testoPdf(`Stima veloce con i valori standard del business plan (lavori ${fmt(lavoriMq(d))} €/mq, oneri finanziari ${ONERI_PCT}%).`), M, y); y += 4;
+      .text(testoPdf(`Stima veloce con i valori standard del business plan (lavori ${fmt(lavoriMq(d))} €/mq, costo finanziamento ${ONERI_PCT}% all'anno per ${STANDARD.mesi} mesi).`), M, y); y += 4;
   } else {
     if (d.prezzo) riga("Prezzo di acquisto", euro(daK(d.prezzo)));
     if (mqTot(d)) riga("Mq", fmt(mqTot(d)) + " mq");
