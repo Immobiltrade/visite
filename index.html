@@ -221,6 +221,7 @@ main { padding: 14px max(16px, env(safe-area-inset-right, 0px)) 24px max(16px, e
       <label for="f_mq">Mq commerciali</label>
       <div class="num"><input id="f_mq" inputmode="decimal" autocomplete="off" placeholder="es. 120"><span class="unita">mq</span>
         <button class="piu" id="piu" aria-expanded="false" aria-controls="dettaglio">+ dettaglio</button></div>
+      <span class="nota" id="mq_coeff" hidden></span>
       <div class="dettaglio" id="dettaglio" hidden></div>
     </div>
     <div class="campo">
@@ -364,8 +365,9 @@ const ONERI_PCT = 10;           // costo finanziamento = 10% ALL'ANNO degli altr
 const MUTUO_PCT = 50;           // la banca di solito dà il 50% di (acquisto + lavori)
 const ROI_VERDE = 27.5, ROI_GIALLO = 20;  // semaforo (Eric 04/11: verde da metà scala della lancetta, 27,5%)
 const ROI_OBIETTIVO = 30;       // per il "prezzo massimo"
-// Superfici: in alternativa ai mq commerciali si scrivono i mq reali per categoria (Eric 26/10: senza coefficienti,
-// il conto usa la somma)
+// Superfici: oltre ai mq commerciali si possono scrivere i mq reali per categoria. Il CONTO usa sempre il dettaglio
+// (mq reali × ristrutturazione e × rivendita di ogni riga). Massimiliano 03/12: i mq commerciali restano scrivibili;
+// se sono vuoti l'app li propone dal dettaglio con i coefficienti ufficiali (DPR 138/98, vedi mqDaCoeff)
 const CATEGORIE = ["Residenziale", "Giardino", "Garage / box", "Posti auto esterni", "Cantine"];
 const nuovoDettaglio = () => CATEGORIE.map(categoria => ({categoria, mq_reali: null}));
 const CFG = {
@@ -459,15 +461,26 @@ function righeDettaglio(d) {
                 vendita_mq: x.vendita_mq > 0 ? x.vendita_mq : d.vendita_mq}));
 }
 const spiegaSup = (sup, k) => sup.map(x => `${fmt(x.mq, x.mq % 1 ? 1 : 0)} mq × ${fmt(x[k])} €/mq`).join(" + ");
-function mqTot(d) {
+function mqTot(d) {  // mq su cui si fa il conto: la somma del dettaglio, se no i commerciali
   const det = righeDettaglio(d);
   return det.length ? det.reduce((s, x) => s + x.mq, 0) : d.mq;
 }
+// mq commerciali dal dettaglio con i coefficienti ufficiali (DPR 138/98, come nei business plan): residenziale 100%,
+// giardino 10% fino ai mq dell'abitazione + 2% oltre, cantine 25% (non comunicanti, il caso normale),
+// garage e posti auto non entrano nei mq commerciali (si vendono a pezzo)
+function mqDaCoeff(d) {
+  const det = righeDettaglio(d); if (!det.length) return null;
+  const mq = c => det.filter(x => x.categoria === c).reduce((s, x) => s + x.mq, 0);
+  const res = mq("Residenziale"), gia = mq("Giardino");
+  const t = res + Math.min(gia, res) * 0.10 + Math.max(gia - res, 0) * 0.02 + mq("Cantine") * 0.25;
+  return Math.round(t * 10) / 10;
+}
+const mqComm = d => d.mq > 0 ? d.mq : mqDaCoeff(d);  // scritti a mano, se no dai coefficienti
 const lavoriMq = d => d && d.lavori_mq > 0 ? d.lavori_mq : STANDARD.lavori_mq;  // Eric 29/10: si può cambiare, se no 1.500
 function perBp(d) {
   const det = righeDettaglio(d);
   const v = Object.assign({}, STANDARD, {
-    acquisto: daK(d.prezzo), mq: mqTot(d), vendita_mq: d.vendita_mq, lavori_mq: lavoriMq(d),
+    acquisto: daK(d.prezzo), mq: mqComm(d) || mqTot(d), vendita_mq: d.vendita_mq, lavori_mq: lavoriMq(d),
     superfici: det,
     cambio_uso: d.cambio_uso === "si" ? (d.oneri_cambio_uso || 0) : 0,
     caparre: null, caparre_pct: null, mutuo: null, mutuo_pct: MUTUO_PCT, crowd: null, privati: null,
@@ -554,7 +567,7 @@ async function home() {
   try { v = await tutte("visite"); } catch (e) { avviso("Il telefono non permette di salvare: esci dalla navigazione privata."); }
   v.sort((a, b) => b.creata.localeCompare(a.creata));
   $("elenco").innerHTML = v.length ? v.map(x => {
-    const r = conto(x.dati), mq = mqTot(x.dati);
+    const r = conto(x.dati), mq = mqComm(x.dati);
     return `<div class="riga-c"><button class="riga" data-id="${x.id}"><span class="sem ${semaforo(r)}"></span>
       <span class="riga-t"><b>${esc(x.nome || "Visita senza nome")}</b>
       <small>${dataIt(x.creata)}${mq ? " · " + fmt(mq) + " mq" : ""}${!x.inviata ? (x.da_inviare && x.stato === "conclusa" ? " · salvata, in invio" : " · bozza, non inviata") : x.modificata || x.da_inviare ? " · modifiche non inviate" : " · nel sistema ✓"}</small></span>
@@ -703,7 +716,7 @@ $("pos").addEventListener("click", e => { if (e.target.id === "riprova") { e.pre
 // campi di testo e numeri
 $("f_nome").addEventListener("input", e => { cor.nome = e.target.value.trim(); $("titolo").textContent = cor.nome || "Nuova visita"; salvaDopo(); });
 for (const [id, k] of [["f_prezzo", "prezzo"], ["f_mq", "mq"], ["f_vendita", "vendita_mq"], ["f_lavori", "lavori_mq"], ["f_oneri", "oneri_cambio_uso"]]) {
-  $(id).addEventListener("input", e => { cor.dati[k] = numero(e.target.value); aggiorna(); salvaDopo(); });
+  $(id).addEventListener("input", e => { cor.dati[k] = numero(e.target.value); if (k === "mq") mostraMqComm(); aggiorna(); salvaDopo(); });
   $(id).addEventListener("blur", e => { const n = numero(e.target.value); if (n !== null && k !== "prezzo") e.target.value = fmt(n); });
 }
 // piani
@@ -748,8 +761,9 @@ function disegnaDettaglio() {
       <input inputmode="decimal" data-i="${i}" data-c="mq_reali" value="${val(x, "mq_reali")}" aria-label="${esc(x.categoria)}: mq reali">
       <input inputmode="decimal" data-i="${i}" data-c="lavori_mq" value="${val(x, "lavori_mq")}" aria-label="${esc(x.categoria)}: ristrutturazione al mq">
       <input inputmode="decimal" data-i="${i}" data-c="vendita_mq" value="${val(x, "vendita_mq")}" aria-label="${esc(x.categoria)}: rivendita al mq"></div>`).join("") +
-    `<span class="nota">Se scrivi i mq reali, il conto usa la loro somma al posto dei mq commerciali. Ristrutturazione e
-     rivendita vuote = i valori generali (in grigio): scrivi solo quelle diverse, es. giardino o garage.</span>`;
+    `<span class="nota">Se scrivi i mq reali, il conto (ricavi e lavori) usa queste righe: mq × ristrutturazione e mq × rivendita
+     di ogni superficie. I mq commerciali qui sopra li puoi scrivere tu; se li lasci vuoti l'app li calcola con i coefficienti
+     ufficiali. Ristrutturazione e rivendita vuote = i valori generali (in grigio): scrivi solo quelle diverse, es. giardino o garage.</span>`;
   segnaGenerali();
 }
 // in grigio, nelle caselle vuote del dettaglio, i valori generali che il conto usa
@@ -762,10 +776,17 @@ function mostraDettaglio(aperto) {
   $("dettaglio").hidden = !aperto;
   $("piu").setAttribute("aria-expanded", String(aperto));
   $("piu").textContent = aperto ? "chiudi" : "+ dettaglio";
-  const conDet = righeDettaglio(cor.dati).length > 0;
-  $("f_mq").readOnly = conDet;
-  const mq = mqTot(cor.dati);
-  if (document.activeElement !== $("f_mq")) $("f_mq").value = mq ? fmt(mq, mq % 1 ? 1 : 0) : "";
+  mostraMqComm();
+}
+// mq commerciali: sempre scrivibili (Massimiliano 03/12). Vuoti + dettaglio compilato = proposti coi coefficienti (in grigio)
+function mostraMqComm() {
+  const d = cor.dati, c = mqDaCoeff(d), det = righeDettaglio(d);
+  if (document.activeElement !== $("f_mq")) $("f_mq").value = d.mq ? fmt(d.mq, d.mq % 1 ? 1 : 0) : "";
+  $("f_mq").placeholder = c ? fmt(c, c % 1 ? 1 : 0) : "es. 120";
+  $("mq_coeff").hidden = !det.length;
+  if (det.length) $("mq_coeff").textContent = (d.mq ? `Con i coefficienti ufficiali sarebbero ${fmt(c, c % 1 ? 1 : 0)} mq. `
+    : `Calcolati dal dettaglio con i coefficienti ufficiali (giardino 10%/2%, cantine 25%, garage e posti auto esclusi). `)
+    + `Il conto usa il dettaglio (${fmt(mqTot(d), mqTot(d) % 1 ? 1 : 0)} mq reali).`;
 }
 $("piu").addEventListener("click", () => {
   const aperto = $("dettaglio").hidden;
@@ -779,8 +800,6 @@ $("dettaglio").addEventListener("focusout", e => {
 $("dettaglio").addEventListener("input", e => {
   const t = e.target; if (!t.dataset.c) return;
   cor.dati.dettaglio[Number(t.dataset.i)][t.dataset.c] = numero(t.value);
-  const conDet = righeDettaglio(cor.dati).length > 0;
-  if (!conDet) cor.dati.mq = null;
   mostraDettaglio(true); aggiorna(); salvaDopo();
 });
 
@@ -1035,7 +1054,7 @@ async function creaPdf(v) {
   titolo("I numeri");
   if (r) {
     riga("Prezzo di acquisto", euro(r.acquisto));
-    riga("Mq", fmt(r.mq_rif, r.mq_rif % 1 ? 1 : 0) + " mq");
+    riga("Mq commerciali", fmt(r.mq_rif, r.mq_rif % 1 ? 1 : 0) + " mq");
     riga("Rivendita al mq", r.v.superfici.length ? "per superficie (vedi Superfici)" : fmt(d.vendita_mq) + " €/mq");
     const v = r.v, mq = fmt(r.mq_rif, r.mq_rif % 1 ? 1 : 0), altri = r.costi - r.oneri_fin;
     const come = {  // come si calcola ogni voce, con i numeri di questa visita
@@ -1058,7 +1077,7 @@ async function creaPdf(v) {
       .text(testoPdf(`Stima veloce con i valori standard del business plan (lavori ${fmt(lavoriMq(d))} €/mq, costo finanziamento ${ONERI_PCT}% all'anno per ${STANDARD.mesi} mesi).`), M, y); y += 4;
   } else {
     if (d.prezzo) riga("Prezzo di acquisto", euro(daK(d.prezzo)));
-    if (mqTot(d)) riga("Mq", fmt(mqTot(d)) + " mq");
+    if (mqComm(d)) riga("Mq commerciali", fmt(mqComm(d)) + " mq");
     if (d.vendita_mq) riga("Rivendita al mq", fmt(d.vendita_mq) + " €/mq");
   }
   const det = righeDettaglio(d);
