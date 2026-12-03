@@ -473,13 +473,16 @@ const daK = n => n === null ? null : (n < 10000 ? n * 1000 : n);  // 285 = 285.0
 const A_CORPO = ["Garage / box", "Posti auto esterni", "Cantine"];
 const corpo = x => !!x.a_corpo && A_CORPO.includes(x.categoria);
 const piena = x => corpo(x) ? (x.mq_reali > 0 || x.lavori_corpo > 0 || x.vendita_corpo > 0) : Number(x.mq_reali) > 0;
-// coefficiente ufficiale: residenziale 100%, giardino 10% fino ai mq della casa + 2% oltre, cantine 25% (non comunicanti),
+// coefficiente ufficiale: residenziale = reali + 10% (reali / 0,9), giardino 10% fino ai mq della casa + 2% oltre, cantine 25% (non comunicanti),
 // garage e posti auto 0 (si vendono a pezzo: meglio A CORPO, o scrivere a mano i loro mq commerciali)
+// Eric 03/12: residenziale, i mq reali (netti) sono il 10% in meno dei commerciali (lordi): commerciali = reali / 0,9
+const NETTI = 0.9;
+const casaComm = d => Math.round((d.dettaglio || []).filter(y => y.categoria === "Residenziale").reduce((s, y) => s + (Number(y.mq_reali) || 0), 0) / NETTI * 10) / 10;
 function mqCommCoeff(d, x) {
   const m = Number(x.mq_reali) || 0;
-  if (x.categoria === "Residenziale") return m;
+  if (x.categoria === "Residenziale") return Math.round(m / NETTI * 10) / 10;
   if (x.categoria === "Giardino") {
-    const casa = (d.dettaglio || []).filter(y => y.categoria === "Residenziale").reduce((s, y) => s + (Number(y.mq_reali) || 0), 0);
+    const casa = casaComm(d);  // il 10% del giardino vale fino alla superficie (commerciale) della casa
     return Math.round((Math.min(m, casa) * 0.10 + Math.max(m - casa, 0) * 0.02) * 10) / 10;
   }
   if (x.categoria === "Cantine") return Math.round(m * 0.25 * 10) / 10;
@@ -489,10 +492,10 @@ function mqCommCoeff(d, x) {
 const CONVERTIBILI = ["Residenziale", "Giardino", "Cantine"];
 function mqRealiDaComm(d, x) {
   const c = Number(x.mq_comm) || 0;
-  if (x.categoria === "Residenziale") return c;
+  if (x.categoria === "Residenziale") return Math.round(c * NETTI * 10) / 10;
   if (x.categoria === "Cantine") return Math.round(c / 0.25 * 10) / 10;
   if (x.categoria === "Giardino") {
-    const casa = (d.dettaglio || []).filter(y => y.categoria === "Residenziale").reduce((s, y) => s + (Number(y.mq_reali) || 0), 0);
+    const casa = casaComm(d);
     return Math.round((c <= casa * 0.10 ? c / 0.10 : casa + (c - casa * 0.10) / 0.02) * 10) / 10;
   }
   return null;
@@ -805,7 +808,7 @@ function disegnaDettaglio() {
         ? `${cas(x, i, "lavori_corpo", "ristrutturazione a corpo, euro")}<span class="det-corpo">a corpo →</span>${cas(x, i, "vendita_corpo", "rivendita a corpo, euro")}`
         : `${cas(x, i, "lavori_mq", "ristrutturazione al mq")}${cas(x, i, "mq_comm", "mq commerciali")}${cas(x, i, "vendita_mq", "rivendita al mq")}`}</div>`).join("") +
     `<span class="nota">Il conto usa queste righe: ristrutturazione sui mq reali, rivendita sui mq commerciali. Mq commerciali
-     vuoti = coefficienti ufficiali (in grigio: giardino 10% fino ai mq della casa e 2% oltre, cantine 25%, garage e posti auto 0).
+     vuoti = coefficienti ufficiali (in grigio: residenziale +10% sui reali, giardino 10% fino ai mq della casa e 2% oltre, cantine 25%, garage e posti auto 0).
      Ristrutturazione e rivendita vuote = i valori generali. <b>A corpo</b>: scrivi il costo totale dei lavori e il prezzo totale di vendita in €.</span>`;
   segnaGenerali();
 }
