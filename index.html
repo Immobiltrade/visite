@@ -485,6 +485,18 @@ function mqCommCoeff(d, x) {
   if (x.categoria === "Cantine") return Math.round(m * 0.25 * 10) / 10;
   return 0;
 }
+// Eric 03/12: e viceversa, dai mq commerciali ai mq reali (stessi coefficienti). Garage e posti auto (0%) non si convertono.
+const CONVERTIBILI = ["Residenziale", "Giardino", "Cantine"];
+function mqRealiDaComm(d, x) {
+  const c = Number(x.mq_comm) || 0;
+  if (x.categoria === "Residenziale") return c;
+  if (x.categoria === "Cantine") return Math.round(c / 0.25 * 10) / 10;
+  if (x.categoria === "Giardino") {
+    const casa = (d.dettaglio || []).filter(y => y.categoria === "Residenziale").reduce((s, y) => s + (Number(y.mq_reali) || 0), 0);
+    return Math.round((c <= casa * 0.10 ? c / 0.10 : casa + (c - casa * 0.10) / 0.02) * 10) / 10;
+  }
+  return null;
+}
 const mqCommRiga = (d, x) => x.mq_comm !== null && x.mq_comm !== undefined && x.mq_comm !== "" ? Number(x.mq_comm) : mqCommCoeff(d, x);
 // Eric 29/10: ogni superficie può avere la sua ristrutturazione e la sua rivendita al mq; vuote = i valori generali
 function righeDettaglio(d) {
@@ -839,7 +851,17 @@ $("dettaglio").addEventListener("change", e => {  // spunta A CORPO: cambiano le
 });
 $("dettaglio").addEventListener("input", e => {
   const t = e.target; if (!t.dataset.c || t.type === "checkbox") return;
-  cor.dati.dettaglio[Number(t.dataset.i)][t.dataset.c] = numero(t.value);
+  const d = cor.dati, i = Number(t.dataset.i), x = d.dettaglio[i];
+  x[t.dataset.c] = numero(t.value);
+  // Eric 03/12: mq reali → mq commerciali della stessa riga e viceversa, con i coefficienti ufficiali
+  const scrivi = (j, c) => { const el = $("dettaglio").querySelector(`[data-i="${j}"][data-c="${c}"]`), n = d.dettaglio[j][c];
+    if (el && el !== t) el.value = n || n === 0 ? n1(n) : ""; };
+  if (!corpo(x) && CONVERTIBILI.includes(x.categoria) && (t.dataset.c === "mq_reali" || t.dataset.c === "mq_comm")) {
+    if (t.dataset.c === "mq_reali") { x.mq_comm = x.mq_reali > 0 ? mqCommCoeff(d, x) : null; scrivi(i, "mq_comm"); }
+    else { x.mq_reali = x.mq_comm > 0 ? mqRealiDaComm(d, x) : null; scrivi(i, "mq_reali"); }
+    if (x.categoria === "Residenziale")  // il giardino dipende dai mq della casa: si ricalcolano i suoi commerciali
+      d.dettaglio.forEach((y, j) => { if (y.categoria === "Giardino" && y.mq_reali > 0) { y.mq_comm = mqCommCoeff(d, y); scrivi(j, "mq_comm"); } });
+  }
   segnaGenerali(); mostraDettaglio(true); aggiorna(); salvaDopo();
 });
 
