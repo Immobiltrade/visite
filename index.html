@@ -364,7 +364,7 @@ const $ = id => document.getElementById(id);
 // ---------- valori standard del business plan (gli stessi di immo/bp.py nell'App Immobiltrade)
 const STANDARD = {
   lavori_mq: 1500, ricarico_edil: 15, architetto_pct: 10, due_diligence: 5000, rendering: 5000, assicurazioni: 20000,
-  allacci: 5000, prov_acq_pct: 2, prov_ven_pct: 2, mesi: 24,
+  allacci: 5000, prov_acq_pct: 3, prov_ven_pct: 2, mesi: 24,  // Eric 03/12: agenzia acquisto 3% (prima 2%)
   costo_caparre: 0, costo_mutuo: 5, costo_crowd: 12, costo_privati: 10, margine_pct: 15,
 };
 const ONERI_PCT = 10;           // costo finanziamento = 10% ALL'ANNO degli altri costi per la durata (Eric 02/12; prima 10% fisso)
@@ -512,6 +512,8 @@ function perBp(d) {
     caparre: null, caparre_pct: null, mutuo: null, mutuo_pct: MUTUO_PCT, crowd: null, privati: null,
     lavori_tot: null,
     oneri_manuali: null, costo_fin_pct: ONERI_PCT, investitori: [], crowd_blocchi: [],
+    // Eric 03/12: le visite nuove nascono con il 3%; quelle di prima (senza il campo) restano al 2% di allora
+    prov_acq_pct: d.prov_acq_pct ?? 2,
   });
   return v;
 }
@@ -644,7 +646,7 @@ $("elenco").addEventListener("click", async e => {
 });
 $("nuova").addEventListener("click", async () => {
   const v = {id: nuovoId(), creata: new Date().toISOString(), aggiornata: new Date().toISOString(), autore: leggiChi() || null, nome: "", pos: null,
-             stato: "bozza", dati: {dettaglio: nuovoDettaglio()}};
+             stato: "bozza", dati: {dettaglio: nuovoDettaglio(), prov_acq_pct: STANDARD.prov_acq_pct}};
   await metti("visite", v);
   apriVisita(v, true);
   prendiPosizione(v);
@@ -880,7 +882,7 @@ function vociConto(r) {  // [voce, euro, spiegazione]: le stesse nel riquadro de
     ["Costo finanziamento", r.oneri_fin, `${ONERI_PCT}% all'anno degli altri costi × ${STANDARD.mesi} mesi`],
     ["Spese standard", spese, "due diligence, rendering, assicurazioni, allacci"],
     ...(r.cambio_uso ? [["Oneri cambio d'uso", r.cambio_uso]] : []),
-    ["Provvigioni agenzie", r.prov_acquisto + r.prov_vendita, `${STANDARD.prov_acq_pct}% acquisto + ${STANDARD.prov_ven_pct}% vendita`],
+    ["Provvigioni agenzie", r.prov_acquisto + r.prov_vendita, `${v.prov_acq_pct}% acquisto + ${v.prov_ven_pct}% vendita`],
   ];
 }
 $("e-aiuto").addEventListener("click", () => {
