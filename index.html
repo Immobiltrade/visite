@@ -174,7 +174,22 @@ input.calcolato { background: var(--bg); color: var(--muted) }
 .esito-utile { flex: 1; min-width: 0; display: grid; font-size: 14px; color: var(--muted) }
 .esito-utile b { color: var(--fg); font-size: 16px; font-variant-numeric: tabular-nums }
 .freccia { color: var(--muted); font-size: 14px }
-.esito-det { max-height: 52vh; overflow: auto; padding-top: 6px; border-top: 1px solid var(--line); margin-top: 6px }
+.esito-det { max-height: 52vh; overflow: auto; padding-top: 6px; border-top: 1px solid var(--line); margin-top: 6px; overscroll-behavior: contain }
+/* Eric 04/12: la barra del ROI si trascina verso l'alto e mostra tutto il business plan */
+.maniglia { display: block; width: 44px; height: 5px; border-radius: 3px; background: var(--grey); margin: -4px auto 6px; opacity: .7 }
+.esito-presa { touch-action: none; cursor: grab }
+.esito.aperto .esito-det { max-height: none; height: calc(100dvh - 120px) }
+/* Eric 04/12: tutto il BP in una schermata, senza scorrere: righe compatte, spiegazioni solo col «?» */
+.esito.aperto .voce { padding: 3px 0; font-size: 14px }
+.esito.aperto .voce small { display: none }
+.esito.aperto.spiegato .voce small { display: block }
+.esito.aperto .voce.tot { padding-top: 5px; margin-top: 2px }
+.esito.aperto .voce.max { padding: 6px 10px; margin-top: 6px }
+.esito-det.anima { transition: height .22s ease }
+.tachimetro { display: flex; align-items: center; justify-content: center; gap: 14px; padding: 4px 0 6px; color: var(--fg) }
+.tachimetro .lancetta { width: 120px; display: block }
+.tachimetro b { font-size: 22px; font-variant-numeric: tabular-nums }
+.tachimetro small { display: block; color: var(--muted); font-size: 12px }
 .voce { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; font-size: 15px }
 .voce span:last-child { font-variant-numeric: tabular-nums; white-space: nowrap }
 .voce small { display: block; color: var(--muted); font-size: 12px }
@@ -341,6 +356,7 @@ input.calcolato { background: var(--bg); color: var(--muted) }
 
 <footer class="esito" id="esito" hidden>
   <div class="esito-in">
+    <div class="esito-presa" id="esito-presa"><span class="maniglia" aria-hidden="true"></span>
     <div class="esito-riga">
       <button class="esito-top" id="esito-top" aria-expanded="false" aria-controls="esito-det">
         <span class="sem" id="e-sem"></span>
@@ -349,7 +365,7 @@ input.calcolato { background: var(--bg); color: var(--muted) }
         <span class="freccia" id="e-freccia">dettagli ▲</span>
       </button>
       <button class="aiuto" id="e-aiuto" aria-pressed="false" aria-label="Come si calcola il ROI" hidden>?</button>
-    </div>
+    </div></div>
     <div class="spiega" id="e-spiega" hidden></div>
     <div class="esito-det" id="esito-det" hidden></div>
   </div>
@@ -877,7 +893,7 @@ function aggiorna() {
   if (!r) {
     $("e-roi").textContent = "–";
     $("e-utile").innerHTML = `<span>Scrivi prezzo, mq e rivendita al mq per vedere il conto</span>`;
-    $("e-freccia").hidden = true; $("esito-det").hidden = true; $("esito-top").setAttribute("aria-expanded", "false");
+    $("e-freccia").hidden = true; apriConto(false);
     $("e-aiuto").hidden = true; $("e-spiega").hidden = true; $("e-aiuto").setAttribute("aria-pressed", "false");
     return;
   }
@@ -890,39 +906,91 @@ function aggiorna() {
     costo finanziamento ${ONERI_PCT}% all'anno per ${STANDARD.mesi} mesi…). Il tetto da rifare non cambia il ROI. Semaforo: verde da ${String(ROI_VERDE).replace(".", ",")}%, giallo da ${ROI_GIALLO}%.</small>`;
   $("e-roi").textContent = "ROI " + fmt(r.roi) + "%";
   $("e-utile").innerHTML = `<span>utile lordo</span><b>${euro(r.utile)}</b>`;
-  $("esito-det").innerHTML = vociConto(r).map(([t, n, s]) => `<div class="voce"><span>${t}${s ? `<small>${s}</small>` : ""}</span><span>${euro(n)}</span></div>`).join("") +
+  $("esito-det").innerHTML = `<div class="tachimetro">${lancetta(r.roi)}<div><b>ROI ${fmt(r.roi, 1)}%</b><small>scala 15–40%<br>verde da ${String(ROI_VERDE).replace(".", ",")}%<br>tocca ? per le spiegazioni</small></div></div>` +
+    vociConto(r).map(([t, n, s]) => `<div class="voce"><span>${t}${s ? `<small>${s}</small>` : ""}</span><span>${euro(n)}</span></div>`).join("") +
     `<div class="voce tot"><span>Totale costi</span><span>${euro(r.costi)}</span></div>
      <div class="voce tot"><span>Utile lordo · ROI ${fmt(r.roi)}%</span><span>${euro(r.utile)}</span></div>
      <div class="voce max"><span>Prezzo massimo per un ROI del ${ROI_OBIETTIVO}%</span><span>${r.prezzo_max > 0 ? euro(Math.floor(r.prezzo_max / 1000) * 1000) : "non c'è"}</span></div>
      ${cor.dati.cambio_uso === "si" && !cor.dati.oneri_cambio_uso ? `<p class="nota">Cambio d'uso: oneri non ancora inseriti, il conto non li considera.</p>` : ""}`;
 }
-function vociConto(r) {  // [voce, euro, spiegazione]: le stesse nel riquadro del conto e nel PDF
-  const v = r.v, spese = r.due_diligence + r.rendering + r.assicurazioni + r.allacci;
+function vociConto(r) {  // [voce, euro, spiegazione]: le stesse nel riquadro del conto e nel PDF.
+  // Eric 04/12: una riga per voce, con gli stessi nomi e lo stesso ordine del business plan della piattaforma (immo/bp.py RIGHE)
+  const v = r.v;
   return [
     ["Ricavi", r.ricavi, v.superfici.length ? spiegaSup(v.superfici, "vendita_mq") : `${fmt(r.mq_rif, r.mq_rif % 1 ? 1 : 0)} mq × ${fmt(v.vendita_mq)} €/mq`],
     ["Acquisto", r.acquisto],
-    ["Notaio e imposte", r.notaio, "(acquisto + due diligence) × 9% + 3.000 €"],
-    ["Ristrutturazione", r.ristrutturazione, `${v.superfici.length ? spiegaSup(v.superfici, "lavori_mq") : fmt(lavoriMq(r.v)) + " €/mq"} + ricarico Edilenergetica ${STANDARD.ricarico_edil}%`],
-    ["Professionisti e imprevisti", r.architetto + r.imprevisti, `${STANDARD.architetto_pct}% + 5% dei lavori delle ditte`],
-    ["Costo finanziamento", r.oneri_fin, `${ONERI_PCT}% all'anno degli altri costi × ${STANDARD.mesi} mesi`],
-    ["Spese standard", spese, "due diligence, rendering, assicurazioni, allacci"],
-    ...(r.cambio_uso ? [["Oneri cambio d'uso", r.cambio_uso]] : []),
-    ["Provvigioni agenzie", r.prov_acquisto + r.prov_vendita, `${v.prov_acq_pct}% acquisto + ${v.prov_ven_pct}% vendita`],
+    ["Due diligence", r.due_diligence, "cifra standard"],
+    ["Notaio + imposte", r.notaio, "(acquisto + due diligence) × 9% + 3.000 €"],
+    ["Costo ristrutturazione", r.ristrutturazione, `${v.superfici.length ? spiegaSup(v.superfici, "lavori_mq") : fmt(lavoriMq(r.v)) + " €/mq"} + ricarico Edilenergetica ${v.ricarico_edil}%`],
+    ["Professionisti", r.architetto, `${v.architetto_pct}% dei lavori delle ditte`],
+    ["Costo finanziamento", r.oneri_fin, `${ONERI_PCT}% all'anno degli altri costi × ${v.mesi} mesi`],
+    ["Rendering", r.rendering, "cifra standard"],
+    ["Assicurazioni / fidejussioni", r.assicurazioni, "cifra standard"],
+    ["Imprevisti", r.imprevisti, "5% dei lavori delle ditte"],
+    ["Allacciamenti vari (gas, luce, tel…)", r.allacci, "cifra standard"],
+    ...(r.cambio_uso ? [["Oneri cambio destinazione d'uso", r.cambio_uso, "scritti nella visita"]] : []),
+    ["Provvigioni agenzia acquisto", r.prov_acquisto, `${v.prov_acq_pct}% del prezzo di acquisto`],
+    ["Provvigioni agenzia in vendita", r.prov_vendita, `${v.prov_ven_pct}% dei ricavi`],
   ];
+}
+// tachimetro del ROI come nella piattaforma (immo/vetrina.py lancetta): scala 15–40%, sei colori, verde da 27,5%
+function lancetta(valore) {
+  const cx = 50, cy = 46, R = 38, r0 = 27, col = ["#E53935", "#FB8C00", "#FDD835", "#9CCC65", "#43A047", "#1B5E20"];
+  const ang = v => Math.PI * (1 - (v - 15) / 25), pt = (a, d) => [cx + d * Math.cos(a), cy - d * Math.sin(a)], f = n => n.toFixed(1);
+  let s = "";
+  col.forEach((c, i) => {
+    const a1 = 15 + i * 25 / 6, a2 = a1 + 25 / 6, [x1, y1] = pt(ang(a1), R), [x2, y2] = pt(ang(a2), R), [x3, y3] = pt(ang(a2), r0), [x4, y4] = pt(ang(a1), r0);
+    s += `<path d="M${f(x1)},${f(y1)} A${R},${R} 0 0 1 ${f(x2)},${f(y2)} L${f(x3)},${f(y3)} A${r0},${r0} 0 0 0 ${f(x4)},${f(y4)} Z" fill="${c}"/>`;
+  });
+  const [x, y] = pt(ang(Math.max(15, Math.min(40, valore))), R - 4);
+  s += `<line x1="${cx}" y1="${cy}" x2="${f(x)}" y2="${f(y)}" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><circle cx="${cx}" cy="${cy}" r="4.5" fill="currentColor"/>`;
+  return `<svg class="lancetta" viewBox="0 0 100 52" role="img" aria-label="ROI ${fmt(valore)}%">${s}</svg>`;
 }
 $("e-aiuto").addEventListener("click", () => {
   const apri = $("e-spiega").hidden;
-  $("e-spiega").hidden = !apri; $("e-aiuto").setAttribute("aria-pressed", String(apri));
+  $("e-spiega").hidden = !apri; $("e-aiuto").setAttribute("aria-pressed", String(apri)); $("esito").classList.toggle("spiegato", apri);
   // la spiegazione arriva insieme all'elenco delle voci
-  if (apri && $("esito-det").hidden) $("esito-top").click();
+  if (apri && $("esito-det").hidden) apriConto(true);
 });
+function apriConto(apri) {
+  const det = $("esito-det");
+  det.hidden = !apri; $("esito").classList.toggle("aperto", apri); det.style.height = "";
+  $("esito-top").setAttribute("aria-expanded", String(apri));
+  $("e-freccia").textContent = apri ? "chiudi ▼" : "dettagli ▲";
+  if (!apri) { $("e-spiega").hidden = true; $("e-aiuto").setAttribute("aria-pressed", "false"); $("esito").classList.remove("spiegato"); }
+}
+let trascinato = false;
 $("esito-top").addEventListener("click", () => {
+  if (trascinato) { trascinato = false; return; }
   if ($("e-freccia").hidden) return;
-  const det = $("esito-det"); det.hidden = !det.hidden;
-  $("esito-top").setAttribute("aria-expanded", String(!det.hidden));
-  $("e-freccia").textContent = det.hidden ? "dettagli ▲" : "chiudi ▼";
-  if (det.hidden) { $("e-spiega").hidden = true; $("e-aiuto").setAttribute("aria-pressed", "false"); }
+  apriConto($("esito-det").hidden);
 });
+// trascinare la barra: verso l'alto si apre (segue il dito), verso il basso si chiude
+(() => {
+  let y0 = null, h0 = 0, h = 0, mosso = false;
+  const det = $("esito-det"), alto = () => window.innerHeight - 120;
+  $("esito-presa").addEventListener("pointerdown", e => {
+    if ($("e-freccia").hidden || e.target.closest("#e-aiuto")) return;
+    y0 = e.clientY; h0 = det.hidden ? 0 : det.getBoundingClientRect().height; mosso = false;
+  });
+  window.addEventListener("pointermove", e => {
+    if (y0 === null) return;
+    const dy = y0 - e.clientY;
+    if (!mosso && Math.abs(dy) < 8) return;
+    mosso = true;
+    h = Math.max(0, Math.min(alto(), h0 + dy));
+    det.classList.remove("anima"); det.hidden = false; $("esito").classList.add("aperto"); det.style.height = h + "px";
+  });
+  window.addEventListener("pointerup", () => {
+    if (y0 === null) return;
+    y0 = null;
+    if (!mosso) return;
+    trascinato = true; setTimeout(() => { trascinato = false; }, 350);
+    const apri = h > Math.min(120, alto() * 0.25) && !(h0 > 0 && h < h0 - 60);
+    det.classList.add("anima"); det.style.height = (apri ? alto() : 0) + "px";
+    setTimeout(() => { det.classList.remove("anima"); apriConto(apri); }, 230);
+  });
+})();
 
 // ---------- salvataggio automatico SUL TELEFONO. Al sistema la visita va SOLO con «Visita conclusa – salva» (Eric 29/10):
 // prima resta una bozza sul telefono; anche le modifiche dopo l'invio partono solo ripremendo il pulsante.
@@ -1123,13 +1191,18 @@ async function creaPdf(v) {
     riga("Rivendita al mq", r.v.superfici.length ? "per superficie (vedi Superfici)" : fmt(d.vendita_mq) + " €/mq");
     const v = r.v, mq = fmt(r.mq_rif, r.mq_rif % 1 ? 1 : 0), altri = r.costi - r.oneri_fin;
     const come = {  // come si calcola ogni voce, con i numeri di questa visita
-      "Notaio e imposte": `(acquisto ${euro(r.acquisto)} + due diligence ${euro(r.due_diligence)}) x 9% + 3.000 €`,
-      "Ristrutturazione": `${v.superfici.length ? spiegaSup(v.superfici, "lavori_mq") : `${mq} mq x ${fmt(lavoriMq(d))} €/mq`} = ${euro(r.lavori_ditte)} di lavori delle ditte, + ricarico Edilenergetica ${v.ricarico_edil}% (${euro(r.ricarico_edil)})`,
-      "Professionisti e imprevisti": `professionisti ${v.architetto_pct}% (${euro(r.architetto)}) + imprevisti 5% (${euro(r.imprevisti)}) dei lavori delle ditte ${euro(r.lavori_ditte)}, senza ricarico`,
+      "Due diligence": "cifra standard del business plan",
+      "Notaio + imposte": `(acquisto ${euro(r.acquisto)} + due diligence ${euro(r.due_diligence)}) x 9% + 3.000 €`,
+      "Costo ristrutturazione": `${v.superfici.length ? spiegaSup(v.superfici, "lavori_mq") : `${mq} mq x ${fmt(lavoriMq(d))} €/mq`} = ${euro(r.lavori_ditte)} di lavori delle ditte, + ricarico Edilenergetica ${v.ricarico_edil}% (${euro(r.ricarico_edil)})`,
+      "Professionisti": `${v.architetto_pct}% dei lavori delle ditte ${euro(r.lavori_ditte)}, senza ricarico`,
       "Costo finanziamento": `${ONERI_PCT}% all'anno del totale di tutti gli altri costi (${euro(altri)}) per ${v.mesi} mesi`,
-      "Spese standard": `due diligence ${euro(r.due_diligence)} + rendering ${euro(r.rendering)} + assicurazioni/fidejussioni ${euro(r.assicurazioni)} + allacciamenti ${euro(r.allacci)}`,
-      "Oneri cambio d'uso": "oneri al Comune scritti nella visita",
-      "Provvigioni agenzie": `acquisto ${v.prov_acq_pct}% di ${euro(r.acquisto)} (${euro(r.prov_acquisto)}) + vendita ${v.prov_ven_pct}% dei ricavi ${euro(r.ricavi)} (${euro(r.prov_vendita)})`,
+      "Rendering": "cifra standard del business plan",
+      "Assicurazioni / fidejussioni": "cifra standard del business plan",
+      "Imprevisti": `5% dei lavori delle ditte ${euro(r.lavori_ditte)}, senza ricarico`,
+      "Allacciamenti vari (gas, luce, tel…)": "cifra standard del business plan",
+      "Oneri cambio destinazione d'uso": "oneri al Comune scritti nella visita",
+      "Provvigioni agenzia acquisto": `${v.prov_acq_pct}% di ${euro(r.acquisto)}`,
+      "Provvigioni agenzia in vendita": `${v.prov_ven_pct}% dei ricavi ${euro(r.ricavi)}`,
     };
     for (const [t, n] of vociConto(r).slice(2)) riga(t, euro(n), false, come[t]);  // senza ricavi e acquisto, già sopra
     riga("Totale costi", euro(r.costi), true, "somma di acquisto e di tutte le voci sopra");
