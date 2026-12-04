@@ -178,16 +178,21 @@ input.calcolato { background: var(--bg); color: var(--muted) }
 /* Eric 04/12: la barra del ROI si trascina verso l'alto e mostra tutto il business plan */
 .maniglia { display: block; width: 44px; height: 5px; border-radius: 3px; background: var(--grey); margin: -4px auto 6px; opacity: .7 }
 .esito-presa { touch-action: none; cursor: grab }
-.esito.aperto .esito-det { max-height: none; height: calc(100dvh - 120px) }
-/* Eric 04/12: tutto il BP in una schermata, senza scorrere: righe compatte, spiegazioni solo col «?» */
-.esito.aperto .voce { padding: 3px 0; font-size: 14px }
+/* aperto: il riquadro va dall'orologio del telefono (safe-area) fino in fondo e le righe si distribuiscono
+   su tutta l'altezza (Eric 04/12: su iPhone la riga col «?» finiva sotto l'orologio e in fondo restava vuoto) */
+.esito.aperto { top: calc(env(safe-area-inset-top, 0px) + 6px); display: flex; flex-direction: column; border-radius: 16px 16px 0 0 }
+.esito.aperto .esito-in { flex: 1; min-height: 0; width: 100%; display: flex; flex-direction: column }
+.esito.aperto .esito-det { flex: 1; min-height: 0; max-height: none; display: flex; flex-direction: column; justify-content: space-between }
+.esito.trascina .esito-det { max-height: none }
+/* Eric 04/12: tutto il BP in una schermata, senza scorrere: spiegazioni solo col «?» */
+.esito.aperto .voce { padding: 2px 0; font-size: 15.5px }
 .esito.aperto .voce small { display: none }
 .esito.aperto.spiegato .voce small { display: block }
 .esito.aperto .voce.tot { padding-top: 5px; margin-top: 2px }
 .esito.aperto .voce.max { padding: 6px 10px; margin-top: 6px }
 .esito-det.anima { transition: height .22s ease }
 .tachimetro { display: flex; align-items: center; justify-content: center; gap: 14px; padding: 4px 0 6px; color: var(--fg) }
-.tachimetro .lancetta { width: 120px; display: block }
+.tachimetro .lancetta { width: 140px; display: block }
 .tachimetro b { font-size: 22px; font-variant-numeric: tabular-nums }
 .tachimetro small { display: block; color: var(--muted); font-size: 12px }
 .voce { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; font-size: 15px }
@@ -954,7 +959,7 @@ $("e-aiuto").addEventListener("click", () => {
 });
 function apriConto(apri) {
   const det = $("esito-det");
-  det.hidden = !apri; $("esito").classList.toggle("aperto", apri); det.style.height = "";
+  det.hidden = !apri; $("esito").classList.remove("trascina"); $("esito").classList.toggle("aperto", apri); det.style.height = "";
   $("esito-top").setAttribute("aria-expanded", String(apri));
   $("e-freccia").textContent = apri ? "chiudi ▼" : "dettagli ▲";
   if (!apri) { $("e-spiega").hidden = true; $("e-aiuto").setAttribute("aria-pressed", "false"); $("esito").classList.remove("spiegato"); }
@@ -968,7 +973,7 @@ $("esito-top").addEventListener("click", () => {
 // trascinare la barra: verso l'alto si apre (segue il dito), verso il basso si chiude
 (() => {
   let y0 = null, h0 = 0, h = 0, mosso = false;
-  const det = $("esito-det"), alto = () => window.innerHeight - 120;
+  const det = $("esito-det"), alto = () => window.innerHeight - 160;
   $("esito-presa").addEventListener("pointerdown", e => {
     if ($("e-freccia").hidden || e.target.closest("#e-aiuto")) return;
     y0 = e.clientY; h0 = det.hidden ? 0 : det.getBoundingClientRect().height; mosso = false;
@@ -979,7 +984,7 @@ $("esito-top").addEventListener("click", () => {
     if (!mosso && Math.abs(dy) < 8) return;
     mosso = true;
     h = Math.max(0, Math.min(alto(), h0 + dy));
-    det.classList.remove("anima"); det.hidden = false; $("esito").classList.add("aperto"); det.style.height = h + "px";
+    det.classList.remove("anima"); det.hidden = false; $("esito").classList.remove("aperto"); $("esito").classList.add("trascina"); det.style.height = h + "px";
   });
   window.addEventListener("pointerup", () => {
     if (y0 === null) return;
