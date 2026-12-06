@@ -267,7 +267,7 @@ input.calcolato { background: var(--bg); color: var(--muted) }
     <div class="campo">
       <label for="f_lavori">Costo ristrutturazione al mq</label>
       <div class="num"><input id="f_lavori" inputmode="decimal" autocomplete="off" placeholder="1.500"><span class="unita">€/mq</span></div>
-      <span class="nota">Se lo lasci vuoto vale 1.500 €/mq (più il ricarico Edilenergetica).</span>
+      <span class="nota">Se lo lasci vuoto vale 1.500 €/mq (più il ricarico Edilenergetica). Senza il dettaglio delle superfici si conta sui mq commerciali meno il 10% (mq netti).</span>
     </div>
   </div>
 
@@ -403,6 +403,7 @@ const STANDARD = {
   costo_caparre: 0, costo_mutuo: 5, costo_crowd: 12, costo_privati: 10, margine_pct: 15,
 };
 const ONERI_PCT = 10;           // costo finanziamento = 10% ALL'ANNO degli altri costi per la durata (Eric 02/12; prima 10% fisso)
+const MQ_NETTI_PCT = 10;        // lavori sui mq commerciali meno il 10% (mq netti), senza dettaglio (Eric 06/12)
 const MUTUO_PCT = 50;           // la banca di solito dà il 50% di (acquisto + lavori)
 const ROI_VERDE = 27.5, ROI_GIALLO = 20;  // semaforo (Eric 04/11: verde da metà scala della lancetta, 27,5%)
 const ROI_OBIETTIVO = 30;       // per il "prezzo massimo"
@@ -413,7 +414,7 @@ const CATEGORIE = ["Residenziale", "Giardino", "Garage / box", "Posti auto ester
 const nuovoDettaglio = () => CATEGORIE.map(categoria => ({categoria, mq_reali: null}));
 const CFG = {
   righe: ["acquisto", "due_diligence", "notaio", "ristrutturazione", "architetto", "oneri_fin", "rendering",
-          "assicurazioni", "imprevisti", "allacci", "cambio_uso", "prov_acquisto", "prov_vendita"].map(k => [k]),
+          "assicurazioni", "imprevisti", "allacci", "cambio_uso", "extra", "prov_acquisto", "prov_vendita"].map(k => [k]),
   fonti: [["caparre", "", "costo_caparre"], ["mutuo", "", "costo_mutuo"], ["crowd", "", "costo_crowd"], ["privati", "", "costo_privati"]],
 };
 
@@ -427,12 +428,13 @@ const ricaviRiga = x => aPezzi(x) ? Number(x.pezzi || 0) * Number(x.vendita_pz |
 // ---------- calcolo: copiato da immo/bp_comp/index.html (stesse formule di immo/bp.py). Se cambia lì, va cambiato qui.
 function calcola(v, rx = 1, lx = 1) {
   const g = k => Number(v[k] || 0), r = {};
-  for (const k of ["acquisto", "due_diligence", "rendering", "assicurazioni", "allacci", "cambio_uso"]) r[k] = g(k);
+  for (const k of ["acquisto", "due_diligence", "rendering", "assicurazioni", "allacci", "cambio_uso", "extra"]) r[k] = g(k);
   const sup = (v.superfici || []).filter(supPiena);
   r.ricavi = (sup.length ? sup.reduce((s, x) => s + ricaviRiga(x), 0) : g("mq") * g("vendita_mq")) * rx;
   r.mq_rif = g("mq") || sup.reduce((s, x) => s + mqVendita(x), 0);
+  r.mq_lavori = g("mq") * (1 - g("mq_netti_pct") / 100);  // Eric 06/12: mq commerciali − 10% = mq netti (come bp.py)
   r.lavori_ditte = (v.lavori_tot ? v.lavori_tot : sup.length ? sup.reduce((s, x) => s + lavoriRiga(x), 0)
-    : g("mq") * g("lavori_mq")) * lx;
+    : r.mq_lavori * g("lavori_mq")) * lx;
   r.ristrutturazione = r.lavori_ditte * (1 + g("ricarico_edil") / 100);
   r.ricarico_edil = r.ristrutturazione - r.lavori_ditte;
   r.notaio = r.acquisto ? (r.acquisto + r.due_diligence) * 0.09 + 3000 : 0;
@@ -479,7 +481,7 @@ function calcola(v, rx = 1, lx = 1) {
   const mk = g("ricarico_edil") / 100;
   r.margine = (r.ricavi - r.acquisto) * g("margine_pct") / 100;
   const obiettivo = r.ricavi - r.margine;
-  r.spese_fisse = ["due_diligence", "notaio", "rendering", "assicurazioni", "allacci", "cambio_uso", "prov_acquisto", "prov_vendita"]
+  r.spese_fisse = ["due_diligence", "notaio", "rendering", "assicurazioni", "allacci", "cambio_uso", "extra", "prov_acquisto", "prov_vendita"]
     .reduce((s, k) => s + r[k], 0);
   const kB = aMano ? null : kFin;
   r.oneri_budget = kB !== null ? obiettivo * kB / (1 + kB) : oneriPieni + (vuote.length === 1 ? Math.max(obiettivo - pieni, 0) * costo[vuote[0]] : 0);
@@ -562,6 +564,7 @@ function perBp(d) {
     caparre: null, caparre_pct: null, mutuo: null, mutuo_pct: MUTUO_PCT, crowd: null, privati: null,
     lavori_tot: null,
     oneri_manuali: null, costo_fin_pct: ONERI_PCT, investitori: [], crowd_blocchi: [],
+    mq_netti_pct: MQ_NETTI_PCT,  // Eric 06/12: con i soli mq commerciali i lavori si fanno sui mq commerciali − 10%
     // Eric 03/12: le visite nuove nascono con il 3%; quelle di prima (senza il campo) restano al 2% di allora
     prov_acq_pct: d.prov_acq_pct ?? 2,
   });
@@ -940,7 +943,7 @@ function vociConto(r) {  // [voce, euro, spiegazione]: le stesse nel riquadro de
     ["Acquisto", r.acquisto],
     ["Due diligence", r.due_diligence, "cifra standard"],
     ["Notaio + imposte", r.notaio, "(acquisto + due diligence) × 9% + 3.000 €"],
-    ["Costo ristrutturazione", r.ristrutturazione, `${v.superfici.length ? spiegaSup(v.superfici, "lavori_mq") : fmt(lavoriMq(r.v)) + " €/mq"} + ricarico Edilenergetica ${v.ricarico_edil}%`],
+    ["Costo ristrutturazione", r.ristrutturazione, `${v.superfici.length ? spiegaSup(v.superfici, "lavori_mq") : `${n1(r.mq_lavori)} mq netti (commerciali −${v.mq_netti_pct}%) × ${fmt(lavoriMq(r.v))} €/mq`} + ricarico Edilenergetica ${v.ricarico_edil}%`],
     ["Professionisti", r.architetto, `${v.architetto_pct}% dei lavori delle ditte`],
     ["Costo finanziamento", r.oneri_fin, `${ONERI_PCT}% all'anno degli altri costi × ${v.mesi} mesi`],
     ["Rendering", r.rendering, "cifra standard"],
@@ -960,7 +963,7 @@ function comeVoci(r, d, x = "×") {
     "Ricavi": `${v.superfici.length ? sup("vendita_mq") : `${mq} mq ${x} ${fmt(v.vendita_mq)} €/mq`} = ${euro(r.ricavi)}`,
     "Due diligence": std,
     "Notaio + imposte": `(acquisto ${euro(r.acquisto)} + due diligence ${euro(r.due_diligence)}) ${x} 9% + 3.000 € = ${euro(r.notaio)}`,
-    "Costo ristrutturazione": `${v.superfici.length ? sup("lavori_mq") : `${mq} mq ${x} ${fmt(lavoriMq(d))} €/mq`} = ${euro(r.lavori_ditte)} di lavori delle ditte, + ricarico Edilenergetica ${v.ricarico_edil}% (${euro(r.ricarico_edil)}) = ${euro(r.ristrutturazione)}`,
+    "Costo ristrutturazione": `${v.superfici.length ? sup("lavori_mq") : `${n1(r.mq_lavori)} mq netti (${mq} mq commerciali − ${v.mq_netti_pct}%) ${x} ${fmt(lavoriMq(d))} €/mq`} = ${euro(r.lavori_ditte)} di lavori delle ditte, + ricarico Edilenergetica ${v.ricarico_edil}% (${euro(r.ricarico_edil)}) = ${euro(r.ristrutturazione)}`,
     "Professionisti": `${v.architetto_pct}% dei lavori delle ditte ${euro(r.lavori_ditte)} (senza ricarico) = ${euro(r.architetto)}`,
     "Costo finanziamento": `${ONERI_PCT}% all'anno del totale di tutti gli altri costi (${euro(altri)}) per ${v.mesi} mesi: ${euro(altri)} ${x} ${ONERI_PCT}% ${x} ${fmt(v.mesi / 12, v.mesi % 12 ? 1 : 0)} anni = ${euro(r.oneri_fin)}`,
     "Rendering": std,
