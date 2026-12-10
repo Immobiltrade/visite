@@ -550,10 +550,15 @@ function mqRealiDaComm(d, x) {
 }
 const mqCommRiga = (d, x) => x.mq_comm !== null && x.mq_comm !== undefined && x.mq_comm !== "" ? Number(x.mq_comm) : mqCommCoeff(d, x);
 // Eric 29/10: ogni superficie può avere la sua ristrutturazione e la sua rivendita al mq; vuote = i valori generali
+// Eric 10/12 (regole BP): giardino, garage, posti auto e cantine 500 €/mq dei loro mq reali, se non si scrive altro;
+// a corpo: lavori = mq reali × 500 se il totale è vuoto. Solo il residenziale usa la ristrutturazione generale (1.500).
+const LAVORI_ACCESSORI = 500;
+const lavoriRigaMq = (d, x) => x.lavori_mq > 0 ? x.lavori_mq : x.categoria === "Residenziale" ? lavoriMq(d) : LAVORI_ACCESSORI;
+const lavoriCorpo = x => x.lavori_corpo > 0 ? x.lavori_corpo : (Number(x.mq_reali) || 0) * LAVORI_ACCESSORI;
 function righeDettaglio(d) {
   return (d.dettaglio || []).filter(piena).map(x => corpo(x)
-    ? {categoria: x.categoria, tipo: "pezzi", pezzi: 1, mq: x.mq_reali || null, lavori_pz: x.lavori_corpo || 0, vendita_pz: x.vendita_corpo || 0}
-    : {categoria: x.categoria, mq: x.mq_reali, mq_comm: mqCommRiga(d, x), lavori_mq: x.lavori_mq > 0 ? x.lavori_mq : lavoriMq(d),
+    ? {categoria: x.categoria, tipo: "pezzi", pezzi: 1, mq: x.mq_reali || null, lavori_pz: lavoriCorpo(x), vendita_pz: x.vendita_corpo || 0}
+    : {categoria: x.categoria, mq: x.mq_reali, mq_comm: mqCommRiga(d, x), lavori_mq: lavoriRigaMq(d, x),
        vendita_mq: x.vendita_mq > 0 ? x.vendita_mq : d.vendita_mq});
 }
 const n1 = n => fmt(n, n % 1 ? 1 : 0);
@@ -858,7 +863,8 @@ function disegnaDettaglio() {
         : `${cas(x, i, "lavori_mq", "ristrutturazione al mq")}${cas(x, i, "mq_comm", "mq commerciali")}${cas(x, i, "vendita_mq", "rivendita al mq")}`}</div>`).join("") +
     `<span class="nota">Il conto usa queste righe: ristrutturazione sui mq reali, rivendita sui mq commerciali. Mq commerciali
      vuoti = coefficienti ufficiali (in grigio: residenziale +10% sui reali, giardino 10% fino ai mq della casa e 2% oltre, cantine 25%, garage e posti auto 0).
-     Ristrutturazione e rivendita vuote = i valori generali. <b>A corpo</b>: scrivi il costo totale dei lavori e il prezzo totale di vendita in €.</span>
+     Ristrutturazione vuota = 1.500 €/mq (o quella scritta sotto) per il residenziale, 500 €/mq per giardino, garage, posti auto e cantine.
+     Rivendita vuota = quella generale. <b>A corpo</b>: scrivi il prezzo totale di vendita in €; i lavori, se vuoti, sono mq reali × 500 €.</span>
     <button type="button" class="svuota" id="svuota">Cancella tutto il dettaglio</button>`;
   segnaGenerali();
 }
@@ -866,10 +872,10 @@ function disegnaDettaglio() {
 function segnaGenerali() {
   if (!cor) return;
   const q = c => $("dettaglio").querySelectorAll(`[data-c="${c}"]`);
-  q("lavori_mq").forEach(i => i.placeholder = fmt(lavoriMq(cor.dati)));
+  q("lavori_mq").forEach(i => i.placeholder = fmt(lavoriRigaMq(cor.dati, Object.assign({}, cor.dati.dettaglio[Number(i.dataset.i)], {lavori_mq: null}))));
   q("vendita_mq").forEach(i => i.placeholder = cor.dati.vendita_mq ? fmt(cor.dati.vendita_mq) : "—");
   q("mq_comm").forEach(i => { const x = cor.dati.dettaglio[Number(i.dataset.i)]; i.placeholder = x.mq_reali > 0 ? n1(mqCommCoeff(cor.dati, x)) : ""; });
-  q("lavori_corpo").forEach(i => i.placeholder = "tot. €");
+  q("lavori_corpo").forEach(i => { const x = cor.dati.dettaglio[Number(i.dataset.i)]; i.placeholder = x.mq_reali > 0 ? fmt(x.mq_reali * LAVORI_ACCESSORI) : "tot. €"; });
   q("vendita_corpo").forEach(i => i.placeholder = "tot. €");
 }
 function mostraDettaglio(aperto) {
