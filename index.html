@@ -554,16 +554,19 @@ const mqCommRiga = (d, x) => x.mq_comm !== null && x.mq_comm !== undefined && x.
 // a corpo: lavori = mq reali × 500 se il totale è vuoto. Solo il residenziale usa la ristrutturazione generale (1.500).
 const LAVORI_ACCESSORI = 500;
 const lavoriRigaMq = (d, x) => x.lavori_mq > 0 ? x.lavori_mq : x.categoria === "Residenziale" ? lavoriMq(d) : LAVORI_ACCESSORI;
-const lavoriCorpo = x => x.lavori_corpo > 0 ? x.lavori_corpo : (Number(x.mq_reali) || 0) * LAVORI_ACCESSORI;
+// Eric 10/12: a corpo con il numero di unità (es. 3 box): lavori_corpo e vendita_corpo sono PER UNITÀ.
+// Le visite di prima non hanno «unita» = 1 unità, quindi i loro totali restano uguali.
+const unitaCorpo = x => Number(x.unita) > 0 ? Number(x.unita) : 1;
+const lavoriCorpo = x => x.lavori_corpo > 0 ? x.lavori_corpo : Math.round((Number(x.mq_reali) || 0) * LAVORI_ACCESSORI / unitaCorpo(x));
 function righeDettaglio(d) {
   return (d.dettaglio || []).filter(piena).map(x => corpo(x)
-    ? {categoria: x.categoria, tipo: "pezzi", pezzi: 1, mq: x.mq_reali || null, lavori_pz: lavoriCorpo(x), vendita_pz: x.vendita_corpo || 0}
+    ? {categoria: x.categoria, tipo: "pezzi", pezzi: unitaCorpo(x), mq: x.mq_reali || null, lavori_pz: lavoriCorpo(x), vendita_pz: x.vendita_corpo || 0}
     : {categoria: x.categoria, mq: x.mq_reali, mq_comm: mqCommRiga(d, x), lavori_mq: lavoriRigaMq(d, x),
        vendita_mq: x.vendita_mq > 0 ? x.vendita_mq : d.vendita_mq});
 }
 const n1 = n => fmt(n, n % 1 ? 1 : 0);
 // spiegazione dei ricavi ("vendita_mq") o dei lavori ("lavori_mq") riga per riga
-const spiegaSup = (sup, k) => sup.map(x => aPezzi(x) ? `${x.categoria.toLowerCase()} a corpo ${euro(k === "vendita_mq" ? x.vendita_pz : x.lavori_pz)}`
+const spiegaSup = (sup, k) => sup.map(x => aPezzi(x) ? `${x.categoria.toLowerCase()} a corpo ${x.pezzi > 1 ? x.pezzi + " × " : ""}${euro(k === "vendita_mq" ? x.vendita_pz : x.lavori_pz)}`
   : `${n1(k === "vendita_mq" ? mqVendita(x) : x.mq)} mq × ${fmt(x[k])} €/mq`).join(" + ");
 // mq commerciali: con il dettaglio = somma dei commerciali delle righe (non modificabile), senza = quelli scritti
 function mqComm(d) {
@@ -858,13 +861,14 @@ function disegnaDettaglio() {
   $("dettaglio").innerHTML = `<div class="det det-int"><span>mq reali</span><span>Ristruttur. €/mq</span><span>mq commerciali</span><span>Rivendita €/mq</span></div>` +
     d.dettaglio.map((x, i) => `<div class="det-nome"><b>${esc(x.categoria)}</b>${A_CORPO.includes(x.categoria)
       ? `<label class="corpo"><input type="checkbox" data-i="${i}" data-c="a_corpo"${corpo(x) ? " checked" : ""}> a corpo</label>` : ""}</div>
+      ${corpo(x) ? `<div class="det det-int"><span>mq reali (tutte)</span><span>n° unità</span><span>Lavori € a unità</span><span>Vendita € a unità</span></div>` : ""}
       <div class="det">${cas(x, i, "mq_reali", "mq reali")}${corpo(x)
-        ? `${cas(x, i, "lavori_corpo", "ristrutturazione a corpo, euro")}<span class="det-corpo">a corpo →</span>${cas(x, i, "vendita_corpo", "rivendita a corpo, euro")}`
+        ? `${cas(x, i, "unita", "numero di unità")}${cas(x, i, "lavori_corpo", "lavori per unità, euro")}${cas(x, i, "vendita_corpo", "vendita per unità, euro")}`
         : `${cas(x, i, "lavori_mq", "ristrutturazione al mq")}${cas(x, i, "mq_comm", "mq commerciali")}${cas(x, i, "vendita_mq", "rivendita al mq")}`}</div>`).join("") +
     `<span class="nota">Il conto usa queste righe: ristrutturazione sui mq reali, rivendita sui mq commerciali. Mq commerciali
      vuoti = coefficienti ufficiali (in grigio: residenziale +10% sui reali, giardino 10% fino ai mq della casa e 2% oltre, cantine 25%, garage e posti auto 0).
      Ristrutturazione vuota = 1.500 €/mq (o quella scritta sotto) per il residenziale, 500 €/mq per giardino, garage, posti auto e cantine.
-     Rivendita vuota = quella generale. <b>A corpo</b>: scrivi il prezzo totale di vendita in €; i lavori, se vuoti, sono mq reali × 500 €.</span>
+     Rivendita vuota = quella generale. <b>A corpo</b>: scrivi quante unità sono e il prezzo di vendita di una unità; i lavori di una unità, se vuoti, sono mq reali × 500 € ÷ unità.</span>
     <button type="button" class="svuota" id="svuota">Cancella tutto il dettaglio</button>`;
   segnaGenerali();
 }
@@ -875,8 +879,9 @@ function segnaGenerali() {
   q("lavori_mq").forEach(i => i.placeholder = fmt(lavoriRigaMq(cor.dati, Object.assign({}, cor.dati.dettaglio[Number(i.dataset.i)], {lavori_mq: null}))));
   q("vendita_mq").forEach(i => i.placeholder = cor.dati.vendita_mq ? fmt(cor.dati.vendita_mq) : "—");
   q("mq_comm").forEach(i => { const x = cor.dati.dettaglio[Number(i.dataset.i)]; i.placeholder = x.mq_reali > 0 ? n1(mqCommCoeff(cor.dati, x)) : ""; });
-  q("lavori_corpo").forEach(i => { const x = cor.dati.dettaglio[Number(i.dataset.i)]; i.placeholder = x.mq_reali > 0 ? fmt(x.mq_reali * LAVORI_ACCESSORI) : "tot. €"; });
-  q("vendita_corpo").forEach(i => i.placeholder = "tot. €");
+  q("lavori_corpo").forEach(i => { const x = cor.dati.dettaglio[Number(i.dataset.i)]; i.placeholder = x.mq_reali > 0 ? fmt(lavoriCorpo(Object.assign({}, x, {lavori_corpo: null}))) : "€"; });
+  q("vendita_corpo").forEach(i => i.placeholder = "€");
+  q("unita").forEach(i => i.placeholder = "1");
 }
 function mostraDettaglio(aperto) {
   $("dettaglio").hidden = !aperto;
@@ -1289,8 +1294,8 @@ async function creaPdf(v) {
   const det = righeDettaglio(d);
   if (det.length) {
     titolo("Superfici");
-    for (const x of det) riga(x.categoria, aPezzi(x) ? "a corpo" + (x.mq ? ` (${n1(x.mq)} mq)` : "") : `${n1(x.mq)} mq reali, ${n1(x.mq_comm)} comm.`, false,
-      aPezzi(x) ? `ristrutturazione ${euro(x.lavori_pz)} · rivendita ${euro(x.vendita_pz)}`
+    for (const x of det) riga(x.categoria, aPezzi(x) ? `a corpo, ${x.pezzi} unità` + (x.mq ? ` (${n1(x.mq)} mq)` : "") : `${n1(x.mq)} mq reali, ${n1(x.mq_comm)} comm.`, false,
+      aPezzi(x) ? `ristrutturazione ${euro(x.lavori_pz)} · rivendita ${euro(x.vendita_pz)}${x.pezzi > 1 ? " a unità" : ""}`
         : `ristrutturazione ${x.lavori_mq ? fmt(x.lavori_mq) + " €/mq" : "-"} · rivendita ${x.vendita_mq ? fmt(x.vendita_mq) + " €/mq" : "-"}`);
   }
   const sn = k => ({si: "Sì", no: "No", non_so: "Non so"}[d[k]] || "-");
