@@ -163,6 +163,8 @@ input.calcolato { background: var(--bg); color: var(--muted) }
 .esito { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; background: var(--card); border-top: 1px solid var(--line);
   box-shadow: 0 -6px 20px rgba(0,0,0,.08);
   padding: 10px max(16px, env(safe-area-inset-right, 0px)) calc(10px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)) }
+/* iPhone: con la tastiera aperta una barra fissa in basso resta "a mezz'aria" sopra i campi → la nascondiamo finché si scrive */
+body.scrive .esito:not(.aperto) { display: none }
 .esito-in { max-width: 560px; margin: 0 auto }
 .esito-riga { display: flex; align-items: center; gap: 8px }
 .esito-top { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; background: none; border: 0; padding: 4px 0; text-align: left }
@@ -915,6 +917,12 @@ $("dettaglio").addEventListener("click", e => {
   d.mq = m > 0 ? m : d.mq; d.dettaglio = nuovoDettaglio();
   disegnaDettaglio(); mostraDettaglio(false); aggiorna(); salvaDopo();
 });
+// tastiera aperta (si scrive in un campo) → barra del conto nascosta; riappare quando si chiude la tastiera
+const CAMPO_TESTO = "input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=file]), textarea, select";
+let scriveTimer = 0;
+document.addEventListener("focusin", e => { if (e.target.matches?.(CAMPO_TESTO) && !e.target.closest("#esito")) { clearTimeout(scriveTimer); document.body.classList.add("scrive"); } });
+document.addEventListener("focusout", () => { clearTimeout(scriveTimer);
+  scriveTimer = setTimeout(() => { if (!document.activeElement?.matches?.(CAMPO_TESTO)) document.body.classList.remove("scrive"); }, 150); });
 $("dettaglio").addEventListener("focusout", e => {
   const t = e.target; if (!t.dataset.c || t.type === "checkbox") return; const n = numero(t.value); if (n !== null) t.value = n1(n);
 });
